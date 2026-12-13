@@ -1,0 +1,11 @@
+{
+  "regions": [
+    "fra1"
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/whatsapp",
+      "schedule": "0 6 * * *"
+    }
+  ]
+}
