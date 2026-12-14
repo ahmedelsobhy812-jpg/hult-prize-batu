@@ -6,11 +6,11 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { callSheets, HEADERS } from "@/lib/sheets";
 import { generatePassword, recoverMissingAccounts } from "@/lib/projects";
 import { decryptCredentials, encryptCredentials, vaultConfigured } from "@/lib/vault";
-import { processWhatsappQueue } from "@/lib/whatsapp";
+import { processTelegramQueue } from "@/lib/telegram";
 
 type R<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-const ERR = ["has_registrations", "forbidden_role", "invalid_phone", "in_use", "invalid_audience", "invalid_range", "forbidden", "username_taken", "email_taken", "invalid_email", "invalid_username", "weak_password", "cannot_demote_self", "not_found"];
+const ERR = ["has_registrations", "forbidden_role", "forbidden_project", "invalid_phone", "in_use", "invalid_audience", "invalid_range", "forbidden", "username_taken", "email_taken", "invalid_email", "invalid_username", "weak_password", "cannot_demote_self", "not_found"];
 const code = (m?: string) => ERR.find((c) => m?.includes(c)) ?? "generic";
 
 export async function createUserAction(v: { first: string; last: string; email: string; username: string; password: string; role: "head" | "vice_head"; canRegister: boolean }): Promise<R> {
@@ -100,10 +100,44 @@ export async function deleteRegistrationAction(id: string): Promise<R> {
 }
 
 // ───────── internal users: delete ─────────
-export async function deleteUserAction(id: string): Promise<R> {
+export async function deleteUserAction(id: string, withProjects = false): Promise<R> {
   await requireAdmin();
   const sb = await supabaseServer();
-  const { error } = await sb.rpc("admin_delete_user", { p_id: id });
+  if (withProjects) {
+    // Remove the Sheet rows first: if the Sheet is unreachable nothing is deleted anywhere.
+    const { data, error } = await sb.rpc("admin_user_projects", { p_id: id });
+    if (error) return { ok: false, error: code(error.message) };
+    for (const r of (data as { registration_id: string }[] | null) ?? []) {
+      const d = await callSheets({ action: "delete", id: r.registration_id });
+      if (!d.ok && d.error !== "not_found") return { ok: false, error: "sheet_failed" };
+    }
+  }
+  const { error } = await sb.rpc("admin_delete_user", { p_id: id, p_with_projects: withProjects });
+  if (error) return { ok: false, error: code(error.message) };
+  revalidatePath("/admin", "layout");
+  return { ok: true };
+}
+
+export async function setBroadcastAction(id: string, value: boolean): Promise<R> {
+  await requireAdmin();
+  const sb = await supabaseServer();
+  const { error } = await sb.rpc("admin_set_broadcast", { p_id: id, p_value: value });
+  if (error) return { ok: false, error: code(error.message) };
+  revalidatePath("/admin/users");
+  return { ok: true };
+}
+
+export async function deleteProjectAction(projectId: string, alsoSheet: boolean): Promise<R> {
+  await requireAdmin();
+  const sb = await supabaseServer();
+  if (alsoSheet) {
+    const { data } = await sb.from("project_accounts").select("registration_id").eq("id", projectId).single();
+    if (data?.registration_id) {
+      const d = await callSheets({ action: "delete", id: data.registration_id });
+      if (!d.ok && d.error !== "not_found") return { ok: false, error: "sheet_failed" };
+    }
+  }
+  const { error } = await sb.rpc("admin_delete_project", { p_project: projectId });
   if (error) return { ok: false, error: code(error.message) };
   revalidatePath("/admin", "layout");
   return { ok: true };
@@ -193,7 +227,7 @@ export async function publishAction(v: { kind: string; title: string; body: stri
   });
   if (error) return { ok: false, error: code(error.message) };
   // The message is already saved and visible in each dashboard. Alerts are best-effort and retried by the queue.
-  await processWhatsappQueue(sb).catch(() => {});
+  await processTelegramQueue(sb).catch(() => {});
   revalidatePath("/admin/messages");
   return { ok: true, recipients: (data as { recipients: number }).recipients };
 }
@@ -217,32 +251,32 @@ export async function deleteAnnouncementAction(id: string): Promise<R> {
   return { ok: true };
 }
 
-export async function retryWhatsappAction(deliveryIds: string[]): Promise<R<{ processed: number }>> {
+export async function retryTelegramAction(deliveryIds: string[]): Promise<R<{ processed: number }>> {
   await requireAdmin();
   const sb = await supabaseServer();
-  for (const id of deliveryIds.slice(0, 200)) await sb.rpc("admin_retry_whatsapp", { p_delivery: id });
-  const processed = await processWhatsappQueue(sb).catch(() => 0);
+  for (const id of deliveryIds.slice(0, 200)) await sb.rpc("admin_retry_telegram", { p_delivery: id });
+  const processed = await processTelegramQueue(sb).catch(() => 0);
   revalidatePath("/admin/messages");
   return { ok: true, processed };
 }
 
-export async function processWhatsappAction(): Promise<R<{ processed: number }>> {
+export async function processTelegramAction(): Promise<R<{ processed: number }>> {
   await requireAdmin();
   const sb = await supabaseServer();
-  const processed = await processWhatsappQueue(sb).catch(() => 0);
+  const processed = await processTelegramQueue(sb).catch(() => 0);
   revalidatePath("/admin/messages");
   return { ok: true, processed };
 }
 
 // ───────── schedule ─────────
-export async function saveScheduleAction(v: { id?: string; title: string; details: string; starts: string; ends: string; location: string }): Promise<R> {
+export async function saveScheduleAction(v: { id?: string; title: string; details: string; starts: string; ends: string; location: string; projects?: string[] }): Promise<R> {
   await requireAdmin();
   const starts = new Date(v.starts);
   const ends = v.ends ? new Date(v.ends) : null;
   if (!v.title.trim() || Number.isNaN(starts.getTime()) || (ends && Number.isNaN(ends.getTime()))) return { ok: false, error: "invalid" };
   const sb = await supabaseServer();
   const { error } = await sb.rpc("admin_save_schedule", {
-    p_id: v.id ?? null, p_title: v.title, p_details: v.details, p_starts: starts.toISOString(), p_ends: ends ? ends.toISOString() : null, p_location: v.location,
+    p_id: v.id ?? null, p_title: v.title, p_details: v.details, p_starts: starts.toISOString(), p_ends: ends ? ends.toISOString() : null, p_location: v.location, p_projects: v.projects?.length ? v.projects : null,
   });
   if (error) return { ok: false, error: code(error.message) };
   revalidatePath("/admin/schedule");

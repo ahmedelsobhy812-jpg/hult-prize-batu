@@ -24,6 +24,8 @@ export default async function UserLayout({ children }: { children: React.ReactNo
   const nav: NavItem[] = [
     { href: "/dashboard", label: t.nav.dashboard, icon: "dashboard", exact: true },
     { href: "/dashboard/register", label: t.nav.register, icon: "register" },
+    { href: "/dashboard/publish", label: t.pub.nav.publish, icon: "announcements" },
+    { href: "/dashboard/schedule", label: t.pub.nav.schedule, icon: "schedule" },
     { href: "/dashboard/profile", label: t.nav.profile, icon: "profile" },
     { href: "/dashboard/settings", label: t.nav.settings, icon: "settings" },
   ];

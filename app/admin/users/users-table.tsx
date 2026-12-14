@@ -7,14 +7,15 @@ import { KeyRound, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Badge, Button, Checkbox, Field, Input, Notice, PasswordInput, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n/client";
+import { fmt } from "@/lib/i18n/dict";
 import { fmtDateTime, fmtDuration, fmtNumber } from "@/lib/format";
-import { createUserAction, deleteUserAction, setPasswordAction, updateUserAction } from "../actions";
+import { createUserAction, deleteUserAction, setBroadcastAction, setPasswordAction, updateUserAction } from "../actions";
 
 type Role = "admin" | "head" | "vice_head";
 type Status = "pending" | "active" | "disabled";
 type Row = {
   id: string; name: string; first: string; last: string; username: string; email: string; role: Role; status: Status;
-  whatsapp: string | null; canRegister: boolean; created: string; lastLogin: string | null; registrations: number; seconds: number; sessions: number;
+  whatsapp: string | null; canRegister: boolean; broadcast: boolean; created: string; lastLogin: string | null; registrations: number; seconds: number; sessions: number;
 };
 
 export function UsersTable({ rows }: { rows: Row[] }) {
@@ -22,7 +23,7 @@ export function UsersTable({ rows }: { rows: Row[] }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
-  const [dialog, setDialog] = useState<{ type: "new" } | { type: "edit"; row: Row } | { type: "password"; row: Row } | null>(null);
+  const [dialog, setDialog] = useState<{ type: "new" } | { type: "edit"; row: Row } | { type: "password"; row: Row } | { type: "delete"; row: Row } | null>(null);
   const [, start] = useTransition();
 
   const list = useMemo(() => {
@@ -90,7 +91,7 @@ export function UsersTable({ rows }: { rows: Row[] }) {
                       {r.status === "active" && r.role !== "admin" && <Button size="sm" variant="ghost" onClick={() => quick(r, { status: "disabled" })}>{t.admin.deactivate}</Button>}
                       {r.status === "disabled" && <Button size="sm" variant="ghost" onClick={() => quick(r, { status: "active" })}>{t.admin.activate}</Button>}
                       <button onClick={() => setDialog({ type: "edit", row: r })} aria-label={t.common.edit} className="size-8 grid place-items-center rounded-lg text-ink-3 hover:text-ink hover:bg-surface-2"><Pencil className="size-4" /></button>
-                      {r.role !== "admin" && <button onClick={() => { if (!confirm(t.adm.users.deleteConfirm)) return; start(async () => { const res = await deleteUserAction(r.id); if (!res.ok) return toast(res.error === "has_registrations" ? t.adm.users.hasRegs : t.auth.errors.generic, "danger"); toast(t.adm.users.deleted); router.refresh(); }); }} aria-label={t.adm.users.delete} className="size-8 grid place-items-center rounded-lg text-ink-3 hover:text-danger hover:bg-surface-2"><Trash2 className="size-4" /></button>}
+                      {r.role !== "admin" && <button onClick={() => setDialog({ type: "delete", row: r })} aria-label={t.adm.users.delete} className="size-8 grid place-items-center rounded-lg text-ink-3 hover:text-danger hover:bg-surface-2"><Trash2 className="size-4" /></button>}
                       <button onClick={() => setDialog({ type: "password", row: r })} aria-label={t.admin.setPassword} className="size-8 grid place-items-center rounded-lg text-ink-3 hover:text-ink hover:bg-surface-2"><KeyRound className="size-4" /></button>
                     </div>
                   </td>
@@ -104,6 +105,7 @@ export function UsersTable({ rows }: { rows: Row[] }) {
       {dialog && <Dialog onClose={() => setDialog(null)}>
         {dialog.type === "new" && <NewUser onDone={() => { setDialog(null); router.refresh(); }} />}
         {dialog.type === "edit" && <EditUser row={dialog.row} onDone={() => { setDialog(null); router.refresh(); }} />}
+        {dialog.type === "delete" && <DeleteUser row={dialog.row} onDone={() => { setDialog(null); router.refresh(); }} />}
         {dialog.type === "password" && <SetPassword row={dialog.row} onDone={() => setDialog(null)} />}
       </Dialog>}
     </>
@@ -153,10 +155,11 @@ function NewUser({ onDone }: { onDone: () => void }) {
 function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
   const { t } = useI18n();
   const [v, setV] = useState({ first: row.first, last: row.last, role: row.role, status: row.status, canRegister: row.canRegister });
+  const [bc, setBc] = useState(row.broadcast);
   const [err, setErr] = useState<string>();
   const [pending, start] = useTransition();
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); setErr(undefined); start(async () => { const r = await updateUserAction({ id: row.id, ...v }); if (!r.ok) return setErr(E(t, r.error)); toast(t.common.saved); onDone(); }); }}>
+    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); setErr(undefined); start(async () => { const r = await updateUserAction({ id: row.id, ...v }); if (!r.ok) return setErr(E(t, r.error)); if (v.role !== "admin" && bc !== row.broadcast) { const b = await setBroadcastAction(row.id, bc); if (!b.ok) return setErr(E(t, b.error)); } toast(t.common.saved); onDone(); }); }}>
       <h2 className="text-[20px] font-bold pe-8">{t.admin.editUser}</h2>
       {err && <Notice tone="danger">{err}</Notice>}
       <div className="grid grid-cols-2 gap-3">
@@ -174,6 +177,7 @@ function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
         </Select>
       </Field>
       <Checkbox checked={v.canRegister} onChange={(c) => setV({ ...v, canRegister: c })} label={t.admin.access} />
+      {v.role !== "admin" && <div><Checkbox checked={bc} onChange={setBc} label={t.adm.users.broadcast} /><p className="text-[12.5px] text-ink-3 mt-1 ms-7">{t.adm.users.broadcastHint}</p></div>}
       <Button type="submit" loading={pending}>{t.common.save}</Button>
     </form>
   );
@@ -191,6 +195,34 @@ function SetPassword({ row, onDone }: { row: Row; onDone: () => void }) {
       {err && <Notice tone="danger">{err}</Notice>}
       <Field label={t.auth.newPassword} htmlFor="p1" hint={t.auth.passwordHint} required><PasswordInput id="p1" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required showLabel={t.auth.show} hideLabel={t.auth.hide} /></Field>
       <Button type="submit" loading={pending}>{t.common.save}</Button>
+    </form>
+  );
+}
+
+function DeleteUser({ row, onDone }: { row: Row; onDone: () => void }) {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<"keep" | "all">("keep");
+  const [err, setErr] = useState<string>();
+  const [pending, start] = useTransition();
+  const u = t.adm.users;
+  const opt = (m: "keep" | "all", label: string, hint?: string) => (
+    <label className={`flex gap-3 rounded-xl border p-3 cursor-pointer ${mode === m ? "border-brand bg-surface" : "border-line"}`}>
+      <input type="radio" name="dm" checked={mode === m} onChange={() => setMode(m)} className="mt-1" />
+      <span><span className="font-semibold block">{label}</span>{hint && <span className="text-[13px] text-ink-3">{hint}</span>}</span>
+    </label>
+  );
+  return (
+    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); setErr(undefined); start(async () => {
+      const r = await deleteUserAction(row.id, mode === "all");
+      if (!r.ok) return setErr(r.error === "sheet_failed" ? u.sheetFailed : t.auth.errors.generic);
+      toast(u.deleted); onDone();
+    }); }}>
+      <h2 className="text-[20px] font-bold pe-8">{u.deleteTitle}</h2>
+      <p className="text-[14px] text-ink-2 leading-6">{row.name} — {u.deleteBody}</p>
+      {err && <Notice tone="danger">{err}</Notice>}
+      {opt("keep", u.deleteKeep, u.deleteKeepHint)}
+      {opt("all", u.deleteAll, fmt(u.deleteAllHint, { n: String(row.registrations) }))}
+      <Button type="submit" variant="danger" loading={pending}>{u.deleteBtn}</Button>
     </form>
   );
 }

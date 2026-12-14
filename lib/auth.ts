@@ -13,6 +13,7 @@ export type Profile = {
   role: Role;
   status: "pending" | "active" | "disabled";
   can_register: boolean;
+  can_broadcast: boolean;
   onboarded: boolean;
   locale: "ar" | "en";
   last_login_at: string | null;

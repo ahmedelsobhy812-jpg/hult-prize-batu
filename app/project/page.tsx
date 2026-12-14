@@ -7,7 +7,8 @@ import { fmtDate } from "@/lib/format";
 import { supabaseServer } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/app-shell";
 import { Badge } from "@/components/ui";
-import { OptIn } from "./optin";
+import { TelegramLink } from "./optin";
+import { telegramConfigured } from "@/lib/telegram";
 import { MessageFeed, type Msg } from "./feed";
 import Link from "next/link";
 
@@ -20,7 +21,7 @@ type Member = Record<string, string>;
 type Proj = {
   registration_id: string; project_name: string; username: string; leader_name: string; leader_phone: string | null; created_at: string;
   payload: { description?: string; sdg?: string; experience?: string; members?: Member[] } | null;
-  whatsapp_opt_in: boolean; contact: { name: string; whatsapp: string; title: string | null } | null;
+  telegram_linked: boolean; telegram_username: string | null; contact: { name: string; whatsapp: string; title: string | null } | null;
   unread_messages: number; unread_notifications: number;
 };
 
@@ -94,7 +95,7 @@ export default async function ProjectHome() {
           </section>
           <section className="rounded-2xl border border-line bg-surface p-5">
             <h2 className="text-[17px] font-bold mb-2">{t.proj.optInTitle}</h2>
-            <OptIn initial={p.whatsapp_opt_in} phone={p.leader_phone ?? ""} />
+            <TelegramLink linked={p.telegram_linked} username={p.telegram_username} configured={telegramConfigured()} />
           </section>
         </div>
       </div>

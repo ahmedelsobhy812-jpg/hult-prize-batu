@@ -4,7 +4,7 @@
   ],
   "crons": [
     {
-      "path": "/api/cron/whatsapp",
+      "path": "/api/cron/telegram",
       "schedule": "0 6 * * *"
     }
   ]

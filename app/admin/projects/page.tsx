@@ -16,7 +16,7 @@ export default async function ProjectsPage() {
   const { t } = await getDict();
   const sb = await supabaseServer();
   const [{ data: pa }, { data: pr }, { data: ct }, { data: as }, { data: miss }] = await Promise.all([
-    sb.from("project_accounts").select("id, registration_id, project_name, leader_name, leader_phone, created_by, created_at, whatsapp_opt_in").order("created_at", { ascending: false }),
+    sb.from("project_accounts").select("id, registration_id, project_name, leader_name, leader_phone, created_by, created_at, telegram_chat_id").order("created_at", { ascending: false }),
     sb.from("profiles").select("id, username, status, first_name, last_name"),
     sb.from("startups_contacts").select("id, name, active").order("name"),
     sb.from("project_assignments").select("project_id, contact_id"),
@@ -29,7 +29,7 @@ export default async function ProjectsPage() {
     const by = p.created_by ? prof.get(p.created_by as string) : null;
     return {
       id: p.id, registrationId: p.registration_id, project: p.project_name, leader: p.leader_name, phone: p.leader_phone,
-      username: me?.username ?? "", status: me?.status ?? "disabled", createdAt: p.created_at, optIn: p.whatsapp_opt_in,
+      username: me?.username ?? "", status: me?.status ?? "disabled", createdAt: p.created_at, telegram: !!p.telegram_chat_id,
       by: by ? fullName(by as never) : "-", contact: assigned.get(p.id as string) ?? "",
     };
   });

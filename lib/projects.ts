@@ -8,14 +8,14 @@ import { encryptCredentials, vaultConfigured } from "./vault";
 const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ";
 const DIGITS = "23456789";
 
-/** Generates exactly 6 characters, containing letters and digits. */
+/** Generates exactly 8 characters, containing letters and digits. */
 export function generatePassword() {
   const pick = (set: string) => set[randomInt(set.length)];
 
   const chars = [
     pick(ALPHA),
     pick(DIGITS),
-    ...Array.from({ length: 4 }, () => pick(ALPHA + DIGITS)),
+    ...Array.from({ length: 6 }, () => pick(ALPHA + DIGITS)),
   ];
 
   for (let i = chars.length - 1; i > 0; i--) {
@@ -51,72 +51,149 @@ export async function provisionProjectAccount(
   if (!process.env.SHEETS_HMAC_SECRET) return { ok: false, error: "not_configured" };
   const name = String(payload.projectName ?? "");
   const payloadText = JSON.stringify(payload);
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const username = usernameFor(name, registrationId, attempt);
     const password = generatePassword();
     const ciphertext = encryptCredentials({ username, password });
     const sig = sign([key, username, password, ciphertext, payloadText].join("|"));
+
     const { data, error } = await sb.rpc("create_project_account", {
-      p_key: key, p_username: username, p_password: password, p_ciphertext: ciphertext, p_payload: payloadText, p_sig: sig,
+      p_key: key,
+      p_username: username,
+      p_password: password,
+      p_ciphertext: ciphertext,
+      p_payload: payloadText,
+      p_sig: sig,
     });
+
     if (!error) {
-      if ((data as { existing?: boolean }).existing) return { ok: true, existing: true };
+      if ((data as { existing?: boolean }).existing) {
+        return { ok: true, existing: true };
+      }
       return { ok: true, username, password };
     }
+
     if (error.message.includes("username_taken")) continue;
-    return { ok: false, error: error.message.match(/not_confirmed|invalid_signature|forbidden|weak_password/)?.[0] ?? "account_failed" };
+
+    return {
+      ok: false,
+      error: error.message.match(/not_confirmed|invalid_signature|forbidden|weak_password/)?.[0] ?? "account_failed",
+    };
   }
+
   return { ok: false, error: "username_taken" };
 }
 
-export async function storePayload(sb: SupabaseClient, key: string, payload: Record<string, unknown>) {
+export async function storePayload(
+  sb: SupabaseClient,
+  key: string,
+  payload: Record<string, unknown>,
+) {
   const text = JSON.stringify(payload);
-  await sb.rpc("save_submission_payload", { p_key: key, p_payload: text, p_sig: sign(`${key}|${text}`) });
+  await sb.rpc("save_submission_payload", {
+    p_key: key,
+    p_payload: text,
+    p_sig: sign(`${key}|${text}`),
+  });
 }
 
-/** Rebuilds the parts of the payload the dashboard and WhatsApp need from a Sheet row (recovery path). */
+/** Rebuilds the parts of the payload the dashboard and Telegram need from a Sheet row (recovery path). */
 export function payloadFromRecord(r: SheetRecord) {
   const members = [] as Record<string, string>[];
+
   for (let i = 0; i < 5; i++) {
     const p = i === 0 ? "Leader" : `Member ${i + 1}`;
+
     if (!r[`${p} First Name`] && !r[`${p} Email`]) continue;
+
     members.push({
-      firstName: r[`${p} First Name`] ?? "", lastName: r[`${p} Last Name`] ?? "", email: r[`${p} Email`] ?? "", phone: r[`${p} Phone`] ?? "",
-      university: r[`${p} University`] ?? "", college: r[`${p} College`] ?? "", department: r[`${p} Department`] ?? "", academicId: r[`${p} Academic ID`] ?? "",
+      firstName: r[`${p} First Name`] ?? "",
+      lastName: r[`${p} Last Name`] ?? "",
+      email: r[`${p} Email`] ?? "",
+      phone: r[`${p} Phone`] ?? "",
+      university: r[`${p} University`] ?? "",
+      college: r[`${p} College`] ?? "",
+      department: r[`${p} Department`] ?? "",
+      academicId: r[`${p} Academic ID`] ?? "",
     });
   }
+
   return {
-    projectName: r["Project Name"] ?? "", description: r["Project Description"] ?? "", sdg: r["Selected SDG"] ?? "",
-    experience: r["Previous Experience"] ?? "", members,
+    projectName: r["Project Name"] ?? "",
+    description: r["Project Description"] ?? "",
+    sdg: r["Selected SDG"] ?? "",
+    experience: r["Previous Experience"] ?? "",
+    members,
   };
 }
 
-export type RecoverResult = { key: string; registrationId: string; ok: boolean; error?: string; username?: string; password?: string };
+export type RecoverResult = {
+  key: string;
+  registrationId: string;
+  ok: boolean;
+  error?: string;
+  username?: string;
+  password?: string;
+};
 
 /**
  * Registration succeeded in the Sheet but no project account exists (account creation failed earlier).
  * Rebuilds the payload (stored copy, else the Sheet row) and creates the account. Idempotent.
  */
-export async function recoverMissingAccounts(sb: SupabaseClient): Promise<RecoverResult[]> {
+export async function recoverMissingAccounts(
+  sb: SupabaseClient,
+): Promise<RecoverResult[]> {
   const { data } = await sb.rpc("missing_project_accounts");
-  const rows = (data ?? []) as { idempotency_key: string; registration_id: string }[];
+  const rows = (data ?? []) as {
+    idempotency_key: string;
+    registration_id: string;
+  }[];
+
   const out: RecoverResult[] = [];
+
   for (const r of rows) {
-    const stored = await sb.rpc("submission_payload", { p_key: r.idempotency_key });
+    const stored = await sb.rpc("submission_payload", {
+      p_key: r.idempotency_key,
+    });
+
     let payload = stored.data as Record<string, unknown> | null;
+
     if (!payload) {
-      const rec = await callSheets<{ record: SheetRecord }>({ action: "get", id: r.registration_id });
+      const rec = await callSheets<{ record: SheetRecord }>({
+        action: "get",
+        id: r.registration_id,
+      });
+
       if (!rec.ok) {
-        out.push({ key: r.idempotency_key, registrationId: r.registration_id, ok: false, error: rec.error });
+        out.push({
+          key: r.idempotency_key,
+          registrationId: r.registration_id,
+          ok: false,
+          error: rec.error,
+        });
         continue;
       }
+
       payload = payloadFromRecord(rec.record);
     }
-    const res = await provisionProjectAccount(sb, r.idempotency_key, r.registration_id, payload);
+
+    const res = await provisionProjectAccount(
+      sb,
+      r.idempotency_key,
+      r.registration_id,
+      payload,
+    );
+
     out.push({
-      key: r.idempotency_key, registrationId: r.registration_id, ok: res.ok,
-      error: res.ok ? undefined : res.error, username: res.ok ? res.username : undefined, password: res.ok ? res.password : undefined,
+      key: r.idempotency_key,
+      registrationId: r.registration_id,
+      ok: res.ok,
+      error: res.ok ? undefined : res.error,
+      username: res.ok && !res.existing ? res.username : undefined,
+      password: res.ok && !res.existing ? res.password : undefined,
     });
   }
+
   return out;
 }

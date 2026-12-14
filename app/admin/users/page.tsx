@@ -15,7 +15,7 @@ export default async function UsersPage() {
   const team = await loadTeam();
   const rows = team.map(({ profile: p, stat }) => ({
     id: p.id, name: fullName(p), first: p.first_name, last: p.last_name, username: p.username, email: p.email,
-    role: p.role as "admin" | "head" | "vice_head", whatsapp: p.whatsapp_phone, status: p.status, canRegister: p.can_register, created: p.created_at, lastLogin: p.last_login_at,
+    role: p.role as "admin" | "head" | "vice_head", whatsapp: p.whatsapp_phone, status: p.status, canRegister: p.can_register, broadcast: p.can_broadcast ?? false, created: p.created_at, lastLogin: p.last_login_at,
     registrations: stat?.registrations ?? 0, seconds: stat?.seconds ?? 0, sessions: stat?.sessions ?? 0,
   }));
   return (

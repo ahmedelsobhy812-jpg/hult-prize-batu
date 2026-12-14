@@ -47,8 +47,11 @@ To rotate the secret, update it in Supabase (`update private.secrets set value =
 - Passwords are stored as Supabase Auth hashes. A copy is kept AES-256-GCM encrypted (`CREDENTIAL_VAULT_KEY`) so the admin can retrieve it; decryption happens only in server actions, and every admin view is written to `audit_logs` (`project.credentials_view`).
 - If the Sheet saved but account creation failed, a banner offers "Create the account now" (user) / "Recover accounts" (admin). The Sheet is never written twice.
 - Migrations live in `supabase/migrations/` and are already applied to the linked project.
-- WhatsApp: create a Business app in Meta, a phone number, and an approved *utility* template with two body variables, e.g. `مرحباً، فيه رسالة جديدة لمشروع {{1}} على منصة Hult Prize BATU: {{2}}. افتح لوحة مشروعك لقراءتها.`
-  Set the env vars from `.env.example`; webhook URL: `/api/whatsapp/webhook`. Alerts are sent only to projects that switched alerts on in their dashboard. `vercel.json` runs the retry queue daily (Hobby limit); for faster retries use pg_cron + pg_net, or the "Send queued alerts now" button.
+- Alerts use a **Telegram bot**. Create it with @BotFather, put the env vars from `.env.example` on Vercel, then register the webhook once (replace the three values):
+  `https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<your-domain>/api/telegram/webhook&secret_token=<TELEGRAM_WEBHOOK_SECRET>`
+  Each project presses "Connect Telegram" in its dashboard, opens the bot and taps Start. Only linked projects get alerts; the full text always stays on the site. `/stop` in the bot unlinks. `TELEGRAM_WORKER_SECRET` is the value of `private.secrets.worker_secret` in Supabase.
+- `vercel.json` retries the queue daily (Hobby limit); new alerts are sent immediately when published. For faster retries use pg_cron + pg_net or the "Send queued alerts now" button.
+- Startups contacts keep a plain `wa.me` WhatsApp link in the project dashboard (no WhatsApp API involved).
 
 ## Supabase checklist
 

@@ -2,19 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
-import { KeyRound, RotateCcw, Search } from "lucide-react";
-import { Badge, Button, Input, Notice, Select } from "@/components/ui";
+import { KeyRound, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Badge, Button, Checkbox, Input, Notice, Select } from "@/components/ui";
 import { Dialog } from "@/components/dialog";
 import { SecretField } from "@/components/secret-field";
 import { toast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n/client";
 import { fmt } from "@/lib/i18n/dict";
 import { fmtDateTime } from "@/lib/format";
-import { assignContactAction, recoverAccountsAction, resetProjectPasswordAction, revealCredentialsAction, setProjectStatusAction } from "../actions";
+import { assignContactAction, deleteProjectAction, recoverAccountsAction, resetProjectPasswordAction, revealCredentialsAction, setProjectStatusAction } from "../actions";
 
 export type ProjectRow = {
   id: string; registrationId: string; project: string; leader: string; phone: string | null; username: string;
-  status: "pending" | "active" | "disabled"; createdAt: string; optIn: boolean; by: string; contact: string;
+  status: "pending" | "active" | "disabled"; createdAt: string; telegram: boolean; by: string; contact: string;
 };
 type Contact = { id: string; name: string; active: boolean };
 
@@ -22,7 +22,7 @@ export function ProjectsTable({ rows, contacts, missing }: { rows: ProjectRow[];
   const { t, locale } = useI18n();
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [dialog, setDialog] = useState<{ type: "view" | "reset"; row: ProjectRow } | null>(null);
+  const [dialog, setDialog] = useState<{ type: "view" | "reset" | "delete"; row: ProjectRow } | null>(null);
   const [, start] = useTransition();
   const [recovering, setRecovering] = useState(false);
 
@@ -107,6 +107,7 @@ export function ProjectsTable({ rows, contacts, missing }: { rows: ProjectRow[];
                         if (!res.ok) return toast(t.auth.errors.generic, "danger");
                         router.refresh();
                       })}>{r.status === "active" ? t.adm.projects.deactivate : t.adm.projects.activate}</Button>
+                      <button onClick={() => setDialog({ type: "delete", row: r })} aria-label={t.adm.projects.delete} className="size-8 grid place-items-center rounded-lg text-ink-3 hover:text-danger hover:bg-surface-2"><Trash2 className="size-4" /></button>
                     </div>
                   </td>
                 </tr>
@@ -118,7 +119,7 @@ export function ProjectsTable({ rows, contacts, missing }: { rows: ProjectRow[];
 
       {dialog && (
         <Dialog onClose={() => setDialog(null)}>
-          {dialog.type === "view" ? <Reveal row={dialog.row} err={err} /> : <Reset row={dialog.row} err={err} onDone={() => router.refresh()} />}
+          {dialog.type === "view" ? <Reveal row={dialog.row} err={err} /> : dialog.type === "delete" ? <Remove row={dialog.row} onDone={() => { setDialog(null); router.refresh(); }} /> : <Reset row={dialog.row} err={err} onDone={() => router.refresh()} />}
         </Dialog>
       )}
     </>
@@ -183,5 +184,26 @@ function Reset({ row, err, onDone }: { row: ProjectRow; err: (c: string) => stri
         </>
       )}
     </div>
+  );
+}
+
+function Remove({ row, onDone }: { row: ProjectRow; onDone: () => void }) {
+  const { t } = useI18n();
+  const [sheet, setSheet] = useState(false);
+  const [e, setE] = useState<string>();
+  const [pending, start] = useTransition();
+  const p = t.adm.projects;
+  return (
+    <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); setE(undefined); start(async () => {
+      const r = await deleteProjectAction(row.id, sheet);
+      if (!r.ok) return setE(r.error === "sheet_failed" ? p.sheetFailed : t.auth.errors.generic);
+      toast(p.deleted); onDone();
+    }); }}>
+      <h2 className="text-[20px] font-bold pe-8">{p.deleteTitle}</h2>
+      <p className="text-[14px] text-ink-2 leading-6">{row.project} — {p.deleteBody}</p>
+      {e && <Notice tone="danger">{e}</Notice>}
+      <Checkbox checked={sheet} onChange={setSheet} label={p.deleteSheet} />
+      <Button type="submit" variant="danger" loading={pending}>{p.deleteBtn}</Button>
+    </form>
   );
 }
